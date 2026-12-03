@@ -214,7 +214,7 @@ async function act(e){
     await api(path+'/'+el.dataset.dayAction,{method:'POST',body:JSON.stringify({workerId:el.dataset.workerId})});
     dismiss();
     await refresh();
-    message('Job updated.');
+    message(el.dataset.dayAction === 'interest' ? 'Interest sent. The customer will choose a worker.' : 'Job updated.');
    }
   }catch(error){message(error.message,true);}finally{el.disabled=false;}
   return;
