@@ -1,9 +1,13 @@
 'use strict';
 (function(root){
  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function workerStatus(task){
+  if (task.status === 'open' && task.interested && !task.is_poster) return 'Waiting for customer selection';
+  return task.status.replaceAll('_',' ');
+ }
  function dayWork(rows,signedIn){
   const button=(id,action,label,extra='')=>'<button type="button" class="btn secondary" data-day-id="'+Number(id)+'" data-day-action="'+action+'" '+extra+'>'+label+'</button>';
-  return '<section class="panel"><div class="eyebrow">LOCAL JOBS · PILOT</div><h2>Find Work</h2><p>Try posting yard cleanup, moving help or another one-time task. Use fictional details only. No money moves, real customers are not notified, and workers are not verified.</p><button class="btn" data-action="post-day-work">Post a Job</button>'+(signedIn?'<div class="opportunity-cards">'+(rows.length?rows.map(t=>'<article class="panel"><h3>'+esc(t.title)+'</h3><p>'+esc(t.city)+' · '+esc(t.pay_display)+'</p><p>'+esc(new Date(t.starts_at).toLocaleString())+' – '+esc(new Date(t.ends_at).toLocaleString())+'</p><p>'+esc(t.summary)+'</p><strong>'+esc(t.status.replaceAll('_',' '))+'</strong><div class="row">'+
+  return '<section class="panel"><div class="eyebrow">LOCAL JOBS · PILOT</div><h2>Find Work</h2><p>Try posting yard cleanup, moving help or another one-time task. Use fictional details only. No money moves, real customers are not notified, and workers are not verified.</p><button class="btn" data-action="post-day-work">Post a Job</button>'+(signedIn?'<div class="opportunity-cards">'+(rows.length?rows.map(t=>'<article class="panel"><h3>'+esc(t.title)+'</h3><p>'+esc(t.city)+' · '+esc(t.pay_display)+'</p><p>'+esc(new Date(t.starts_at).toLocaleString())+' – '+esc(new Date(t.ends_at).toLocaleString())+'</p><p>'+esc(t.summary)+'</p><strong>'+esc(workerStatus(t))+'</strong><div class="row">'+
    (t.is_poster&&t.status==='open'?button(t.id,'interests','View interested workers'):'')+
    (!t.is_poster&&t.status==='open'&&new Date(t.starts_at)>new Date()?button(t.id,t.interested?'withdraw':'interest',t.interested?'Withdraw interest':"I’m interested"):'')+
    (t.is_worker&&t.status==='assigned'?button(t.id,'complete','Mark work complete'):'')+
