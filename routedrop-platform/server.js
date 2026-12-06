@@ -65,6 +65,7 @@ const checkoutLimiter = rateLimit({windowMs:15*60*1000, limit:15, standardHeader
 
 const schema = String.raw; // no dynamic SQL interpolation in schema below
 const dayWork = require('./day-work-pilot');
+const pilotRatings = require('./pilot-ratings');
 const ddl = [
  "CREATE TABLE IF NOT EXISTS users (id BIGSERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('customer','business')), created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
  "CREATE TABLE IF NOT EXISTS businesses (id BIGSERIAL PRIMARY KEY, owner_id BIGINT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, city TEXT NOT NULL, category TEXT NOT NULL, stripe_account_id TEXT UNIQUE, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
@@ -100,7 +101,7 @@ const ddl = [
  "CREATE INDEX IF NOT EXISTS notification_outbox_due ON notification_outbox(status,available_at)"
 ]; 
 if (deferredEnabled || previewOnly || paymentSandboxOnly) ddl.push(...postService.sql);
-if (paymentSandboxOnly) ddl.push(...dayWork.ddl);
+if (paymentSandboxOnly) ddl.push(...dayWork.ddl,...pilotRatings.ddl);
 if (verificationEnabled) ddl.push(...verification.schema);
 async function startDatabase() {
  if (!pool) return;
@@ -217,7 +218,7 @@ app.get('/api/config',(req,res)=>{
  if(!req.cookies.routedrop_csrf || !/^[a-f0-9]{64}$/.test(req.cookies.routedrop_csrf)){
   res.cookie('routedrop_csrf',random(),{secure:process.env.NODE_ENV==='production',httpOnly:false,sameSite:'lax',path:'/',maxAge:7*24*60*60*1000});
  }
- res.json({database:ready,payments:paymentsReady,status:ready?'beta':'setup_required',email_enabled:emailReady,payments_mode:liveKey?(paymentsApproved?'live':'live_locked'):'test',deferred_booking:deferredEnabled,provider_verification:verificationEnabled,private_preview:previewOnly,payment_sandbox:paymentSandboxOnly,public_url:baseUrl});
+ res.json({database:ready,payments:paymentsReady,status:ready?'beta':'setup_required',email_enabled:emailReady,payments_mode:liveKey?(paymentsApproved?'live':'live_locked'):'test',deferred_booking:deferredEnabled,provider_verification:verificationEnabled,private_preview:previewOnly,payment_sandbox:paymentSandboxOnly,pilot_ratings:paymentSandboxOnly&&deferredEnabled,public_url:baseUrl});
 });
 async function issueEmailAction(userId,email,purpose) {
  if(!emailReady||!baseUrl)return false;
@@ -389,14 +390,15 @@ app.get('/api/me',requireDb,safe(async(req,res)=>{
  res.json({user:req.user,business,support_agent,document_reviewer});
 }));
 app.get('/api/listings',requireDb,safe(async(req,res)=>{
- const oldFilter="SELECT l.id,l.title,l.category,l.neighborhood,l.price_cents,l.slot_start,l.duration_minutes,b.name AS business_name,b.city FROM listings l JOIN businesses b ON b.id=l.business_id WHERE l.status='active' AND l.slot_start>now() AND NOT EXISTS(SELECT 1 FROM bookings k WHERE k.listing_id=l.id AND k.status IN ('awaiting_payment','paid','completed'))";
+ const oldFilter="SELECT l.id,l.title,l.category,l.neighborhood,l.price_cents,l.slot_start,l.duration_minutes,b.name AS business_name,b.city,b.id AS business_id FROM listings l JOIN businesses b ON b.id=l.business_id WHERE l.status='active' AND l.slot_start>now() AND NOT EXISTS(SELECT 1 FROM bookings k WHERE k.listing_id=l.id AND k.status IN ('awaiting_payment','paid','completed'))";
  const extraFilter=deferredEnabled?" AND NOT EXISTS(SELECT 1 FROM deferred_bookings d WHERE d.listing_id=l.id AND d.status IN ('awaiting_card','requested','accepted','work_completed','payment_processing','payment_failed','needs_review','disputed','paid'))":'';
  const complianceFilter=verificationEnabled?" AND NOT EXISTS (SELECT 1 FROM provider_verifications v WHERE v.business_id=b.id AND v.status='approved' AND v.expires_at<=now())":'';
  // Eligibility per listing is computed by category; no unreviewed listing is publicly advertised.
  const verified=[];
  const data=await pool.query(oldFilter+extraFilter+' ORDER BY l.slot_start ASC LIMIT 100');
  if(verificationEnabled){for(const listing of data.rows){if(await verification.eligibleListing(pool,listing.id))verified.push(listing);}}
- res.json({listings:verificationEnabled?verified:data.rows});
+ const listings=verificationEnabled?verified:data.rows;
+ res.json({listings:paymentSandboxOnly&&deferredEnabled?await pilotRatings.withRatings(pool,listings):listings});
 }));
 app.post('/api/listings',requireDb,requireUser('business'),safe(async(req,res)=>{
  const title=clean(req.body.title,120),category=clean(req.body.category,50),neighborhood=clean(req.body.neighborhood,100),price=Number(req.body.priceCents),start=new Date(req.body.slotStart),mins=Number(req.body.durationMinutes||60);
@@ -502,6 +504,7 @@ app.post('/api/business/subscription/portal',requireDb,requireUser('business'),c
  res.json({url:p.url});
 }));
 app.post('/api/business/subscribe',requireDb,requireUser('business'),checkoutLimiter,safe(async(req,res)=>{
+ if(paymentSandboxOnly)return forbidden(res,'No monthly subscription during the initial pilot.',409);
  if(!paymentsReady||!baseUrl)return forbidden(res,'Stripe unavailable.',503);
  const r=await pool.query('SELECT id,subscription_customer_id FROM businesses WHERE owner_id=$1',[req.user.id]);
  const b=r.rows[0];if(!b)return forbidden(res,'Business not found.',404);
@@ -610,6 +613,7 @@ app.post('/api/bookings/:id/complete',requireDb,requireUser('business'),safe(asy
 }));
 if (paymentSandboxOnly) dayWork.registerDayWorkRoutes(app,{pool,safe,requireDb,requireUser,forbidden});
 verification.install(app,{pool,enabled:verificationEnabled,requireDb,requireUser,safe,forbidden});
+if(paymentSandboxOnly&&deferredEnabled)pilotRatings.install(app,{pool,requireDb,requireUser,safe,forbidden});
 postService.install(app,{pool,stripe,baseUrl,enabled:deferredEnabled,verificationEnabled,verifyListing:verification.eligibleListing,requireDb,requireUser,safe,limiter:checkoutLimiter,forbidden,queueDeferredEmail});
 app.use(express.static('routedrop-platform/public',{fallthrough:false,maxAge:'15m'}));
 app.use((err,req,res,next)=>{console.error('RouteDrop request error',err.message);res.status(500).json({error:'Unexpected server error.'});});

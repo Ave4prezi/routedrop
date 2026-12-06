@@ -61,9 +61,10 @@ async function refresh(){
 function renderOffers(){
  const search=$('search').value.trim().toLowerCase(),cat=$('category').value;
  const items=state.listings.filter(x=>(!cat||x.category===cat)&&(!search||[x.title,x.neighborhood,x.business_name,x.city].join(' ').toLowerCase().includes(search)));
+ if($('sort-price')?.value==='price')items.sort((a,b)=>Number(a.price_cents)-Number(b.price_cents));
  $('offer-count').textContent=items.length+' open slots';
  $('offers').innerHTML=items.length?items.map(x=>
-  '<article class="card"><div class="cardbanner"><span>'+esc(x.category)+'</span><span>Available window</span></div><div class="cardbody"><div class="muted">'+esc(x.business_name)+'</div><h3>'+esc(x.title)+'</h3><div class="detail">⌖ '+esc(x.neighborhood)+', '+esc(x.city)+'</div><div class="detail">◷ '+when(x.slot_start)+' · '+esc(x.duration_minutes)+' min</div><div class="cardfoot"><span class="price">'+money(x.price_cents)+'</span><button class="btn dark" data-book="'+x.id+'">'+(state.config.deferred_booking?'Book free · save card':'Book this slot')+'</button></div></div></article>').join(''):'<div class="empty"><h3>No openings are listed yet.</h3><p>Local businesses can publish available slots from Business Studio after registration is enabled.</p></div>';
+  '<article class="card"><div class="cardbanner"><span>'+esc(x.category)+'</span><span>Available window</span></div><div class="cardbody"><div class="muted">'+esc(x.business_name)+'</div><h3>'+esc(x.title)+'</h3>'+(state.config.pilot_ratings?'<p class="rating-line">'+(x.rating_count?esc(x.rating)+' / 5 stars · '+esc(x.rating_count)+' test rating(s)':'No test ratings yet')+'</p>':'')+'<div class="detail">⌖ '+esc(x.neighborhood)+', '+esc(x.city)+'</div><div class="detail">◷ '+when(x.slot_start)+' · '+esc(x.duration_minutes)+' min</div><div class="cardfoot"><span class="price">'+money(x.price_cents)+'</span><button class="btn dark" data-book="'+x.id+'">'+(state.config.deferred_booking?'Book free · save card':'Book this slot')+'</button></div></div></article>').join(''):'<div class="empty"><h3>No openings are listed yet.</h3><p>Local businesses can publish available slots from Business Studio after registration is enabled.</p></div>';
 }
 function deferredMarkup(bookings,role){
  if(!bookings.length)return '<div class="panel"><h3>Pay-after-service bookings</h3><p class="muted">No deferred bookings yet.</p></div>';
@@ -74,7 +75,7 @@ function deferredMarkup(bookings,role){
    if(['requested','accepted'].includes(b.status))controls='<button class="btn secondary" data-deferred-action="cancel" data-deferred-id="'+b.id+'">Cancel booking</button>';
    if(b.status==='work_completed')controls='<button class="btn" data-deferred-action="confirm" data-deferred-id="'+b.id+'">Confirm completed job &amp; pay '+money(b.price_cents)+'</button><button class="btn secondary" data-deferred-action="dispute" data-deferred-id="'+b.id+'">Report a problem</button>';
    if(['payment_failed','recovery_pending'].includes(b.status))controls='<button class="btn" data-deferred-action="recover" data-deferred-id="'+b.id+'">'+(b.status==='recovery_pending'?'Continue secure payment':'Finish payment securely')+'</button>';
-   if(b.status==='paid')controls='<button class="btn secondary" data-deferred-action="request-refund" data-deferred-id="'+b.id+'">Request refund review</button>';
+   if(b.status==='paid')controls=(state.config.pilot_ratings?'<button class="btn" data-rating-id="'+b.id+'">Rate completed test service</button>':'')+'<button class="btn secondary" data-deferred-action="request-refund" data-deferred-id="'+b.id+'">Request refund review</button>';
    if(b.status==='disputed' && b.review_state==='awaiting_customer')controls='<button class="btn" data-deferred-action="accept-resolution" data-deferred-id="'+b.id+'">Accept support proposal (no charge yet)</button><button class="btn secondary" data-deferred-action="decline-resolution" data-deferred-id="'+b.id+'">Decline proposal</button>';
   }else{
    if(b.status==='requested')controls='<button class="btn" data-deferred-action="accept" data-deferred-id="'+b.id+'">Accept</button><button class="btn secondary" data-deferred-action="decline" data-deferred-id="'+b.id+'">Decline</button>';
@@ -264,6 +265,9 @@ async function act(e){
   try{await api('/api/provider-verification/review',{method:'POST',body:JSON.stringify({businessId,kind,decision,note,expiresAt})});message('Review decision recorded.');await showVerificationQueue();}
   catch(err){message(err.message,true);}finally{el.disabled=false;}return;
  }
+ if(el.dataset.ratingId){
+  overlay('<h2 id="modal-title">Rate completed test service</h2><p>One star rating per completed, paid test booking. No real review is published.</p><form id="rating-form"><input type="hidden" name="bookingId" value="'+esc(el.dataset.ratingId)+'"><label>Rating<select name="stars" required><option value="">Choose stars</option><option value="5">5 — Excellent</option><option value="4">4 — Good</option><option value="3">3 — Okay</option><option value="2">2 — Poor</option><option value="1">1 — Very poor</option></select></label><p id="form-error" class="error"></p><button class="btn" type="submit">Submit test rating</button></form>');return;
+ }
  if(el.dataset.book){
   if(!state.me?.user){showLogin();message('Please log in to book a service.');return;}
   if(state.me.user.role!=='customer'){message('Only customer accounts can book services.',true);return;}
@@ -356,6 +360,7 @@ async function submit(e){
   if(form.id==='change-password-form'){const r=await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({currentPassword:d.currentPassword,newPassword:d.newPassword})});state.me=null;message(r.message);}
   if(form.id==='forgot-form'){const r=await api('/api/auth/forgot-password',{method:'POST',body:JSON.stringify({email:d.email})});message(r.message);}
   if(form.id==='reset-form'){const r=await api('/api/auth/reset-password',{method:'POST',body:JSON.stringify({token:d.token,password:d.password})});history.replaceState(null,'',location.pathname);message(r.message);}
+  if(form.id==='rating-form'){await api('/api/pilot/ratings/'+encodeURIComponent(d.bookingId),{method:'POST',body:JSON.stringify({stars:Number(d.stars)})});message('Test rating saved.');}
   if(form.id==='listing-form'){
    const amount=Math.round(Number(d.price)*100),date=new Date(d.slotStart);
    if(!Number.isSafeInteger(amount)||!Number.isFinite(date.getTime()))throw Error('Invalid price or date.');
@@ -368,6 +373,7 @@ async function init(){
  document.addEventListener('click',act);
  document.addEventListener('submit',submit);
  $('register-role')?.addEventListener('change',()=>{});
+ $('sort-price')?.addEventListener('change',renderOffers);
  $('modal').addEventListener('change',e=>{if(e.target.id==='register-role'){const isBusiness=e.target.value==='business';$('business-fields').classList.toggle('hidden',!isBusiness);const consent=$('partner-consent');if(consent){consent.classList.toggle('hidden',!isBusiness);consent.querySelector('input').required=isBusiness;}}});
  $('close-modal').addEventListener('click',dismiss);
  $('modal').addEventListener('click',e=>{if(e.target.id==='modal')dismiss();});

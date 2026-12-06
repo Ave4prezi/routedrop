@@ -28,6 +28,7 @@ test('refund, card failure/recovery and disputes remain isolated, enforce owners
  let pool;
  const stripeCalls={refunds:[],charge:[],cancel:[],checkouts:[]};
  let payMode='decline';
+ let paymentReference;
  const stripe={
   accounts:{retrieve:async()=>({charges_enabled:true,payouts_enabled:true})},
   refunds:{create:async(params,opts)=>{
@@ -43,10 +44,10 @@ test('refund, card failure/recovery and disputes remain isolated, enforce owners
    retrieve:async id=>{
     if(id==='pi_ci_failed_1')return {id,status:'requires_payment_method',amount:10000,currency:'usd',
      customer:'cus_ci_fail',application_fee_amount:800,transfer_data:{destination:'acct_ci_provider'},
-     metadata:{routedrop_deferred_booking_id:'3'}};
+     metadata:{routedrop_deferred_booking_id:'3',routedrop_payment_reference:paymentReference}};
     if(id==='pi_ci_recovered_1')return {id,status:'succeeded',amount:10000,amount_received:10000,currency:'usd',
      customer:'cus_ci_fail',payment_method:'pm_ci_new',application_fee_amount:800,
-     transfer_data:{destination:'acct_ci_provider'},metadata:{routedrop_deferred_recovery_booking_id:'3'}};
+     transfer_data:{destination:'acct_ci_provider'},metadata:{routedrop_deferred_recovery_booking_id:'3',routedrop_payment_reference:paymentReference}};
     throw Error('Unknown Stripe test intent '+id);
    },
    cancel:async id=>{stripeCalls.cancel.push(id);return {id,status:'canceled'};}
@@ -73,6 +74,8 @@ test('refund, card failure/recovery and disputes remain isolated, enforce owners
   await pool.query("INSERT INTO businesses(id,owner_id,stripe_account_id) VALUES(1,9,'acct_ci_provider')");
   await pool.query("INSERT INTO listings(id,business_id,slot_start) VALUES (1,1,now()-interval '1 hour'),(2,1,now()-interval '1 hour'),(3,1,now()-interval '1 hour'),(4,1,now()-interval '1 hour')");
   await pool.query("INSERT INTO deferred_bookings (id,listing_id,customer_id,stripe_customer_id,payment_method_id,provider_stripe_account_id,price_cents,fee_cents,consent_terms,hold_expires_at,status,payment_intent_id) VALUES (1,1,5,'cus_ci_paid','pm_ci_paid','acct_ci_provider',10000,800,'deferred-v1',now()+interval '1 hour','paid','pi_ci_paid_1'),(2,2,5,'cus_ci_dispute','pm_ci_dispute','acct_ci_provider',10000,800,'deferred-v1',now()+interval '1 hour','work_completed',NULL),(3,3,5,'cus_ci_fail','pm_ci_fail','acct_ci_provider',10000,800,'deferred-v1',now()+interval '1 hour','work_completed',NULL),(4,4,5,'cus_ci_stripe_dispute','pm_ci_other','acct_ci_provider',10000,800,'deferred-v1',now()+interval '1 hour','paid','pi_ci_disputed_4')");
+  paymentReference=(await pool.query("SELECT payment_reference FROM deferred_bookings WHERE id=3")).rows[0].payment_reference;
+  assert.ok(paymentReference);
   const routes=routesFor(pool,stripe);
   // 1: customer must own booking; provider must own business; full refund reverses transfer and 8% fee.
   let result=await post(routes,'/api/deferred-bookings/:id/request-refund',{id:1,userId:11,body:{reason:'Test service was not performed as expected'}});
@@ -115,6 +118,7 @@ test('refund, card failure/recovery and disputes remain isolated, enforce owners
   assert.equal(result.statusCode,409);
   assert.equal(stripeCalls.charge.length,1);
   assert.equal(stripeCalls.charge[0].params.application_fee_amount,800);
+  assert.equal(stripeCalls.charge[0].params.metadata.routedrop_payment_reference,paymentReference);
   let card=await pool.query('SELECT status,payment_intent_id FROM deferred_bookings WHERE id=3');
   assert.deepEqual(card.rows[0],{status:'payment_failed',payment_intent_id:'pi_ci_failed_1'});
   result=await post(routes,'/api/deferred-bookings/:id/confirm',{id:3,userId:5,body:{confirmCompletion:true}});

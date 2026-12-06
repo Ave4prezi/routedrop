@@ -43,7 +43,8 @@ test('parallel confirmation, duplicated and late payment/refund/recovery webhook
   paymentIntents:{
    create:async (_params, options)=>{
     chargeCalls++;
-    assert.equal(options.idempotencyKey,'routedrop-deferred-charge-v1-1');
+    assert.equal(options.idempotencyKey,'routedrop-deferred-charge-v1-'+normalPi.metadata.routedrop_payment_reference);
+    assert.deepEqual(_params.metadata,normalPi.metadata);
     await new Promise(resolve=>setTimeout(resolve,20));
     return normalPi;
    },
@@ -68,6 +69,11 @@ test('parallel confirmation, duplicated and late payment/refund/recovery webhook
   await pool.query("INSERT INTO deferred_bookings(id,listing_id,customer_id,stripe_customer_id,payment_method_id,provider_stripe_account_id,status,price_cents,fee_cents,consent_terms,hold_expires_at,payment_intent_id) VALUES(2,2,2,'cus_ci_customer','pm_ci_card','acct_ci_provider','paid',1000,80,'deferred-v1',now()+interval '1 hour','pi_ci_refund_2')");
   await pool.query("INSERT INTO deferred_bookings(id,listing_id,customer_id,stripe_customer_id,payment_method_id,provider_stripe_account_id,status,price_cents,fee_cents,consent_terms,hold_expires_at,payment_intent_id,recovery_checkout_session_id) VALUES(3,3,2,'cus_ci_customer','pm_ci_card','acct_ci_provider','recovery_pending',1000,80,'deferred-v1',now()+interval '1 hour','pi_ci_failed_3','cs_ci_recovery_3')");
   await pool.query("INSERT INTO deferred_refund_requests(id,booking_id,customer_id,reason,status,refund_id) VALUES(1,2,2,'Refund requested after a completed service','processing','re_ci_refund_2')");
+  const refs=(await pool.query("SELECT id,payment_reference FROM deferred_bookings ORDER BY id")).rows;
+  normalPi.metadata.routedrop_payment_reference=refs[0].payment_reference;
+  recoveryPi.metadata.routedrop_payment_reference=refs[2].payment_reference;
+  assert.ok(refs[0].payment_reference);
+  assert.notEqual(refs[0].payment_reference,refs[2].payment_reference);
   const routes={};
   const app={get:(path,...handlers)=>routes['GET '+path]=handlers.at(-1),post:(path,...handlers)=>routes['POST '+path]=handlers.at(-1)};
   install(app,{pool,stripe,baseUrl:'https://test.invalid',enabled:true,
