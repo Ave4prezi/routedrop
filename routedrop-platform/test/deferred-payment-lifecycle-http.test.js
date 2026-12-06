@@ -153,7 +153,9 @@ test('fictional $75 service: $0 booking, saved test card, acceptance, completion
   assert.equal(chargeCalls,1,'idempotent charge request');
   const pi={id:piId,status:'succeeded',amount:7500,amount_received:7500,currency:'usd',
    customer:customerId,payment_method:cardId,application_fee_amount:600,
-   transfer_data:{destination:accountId},metadata:{routedrop_deferred_booking_id:String(id)}};
+   transfer_data:{destination:accountId},metadata:{routedrop_deferred_booking_id:String(id),routedrop_payment_reference:b.payment_reference}};
+  assert.ok(b.payment_reference);
+  assert.equal(intentData[0].params.metadata.routedrop_payment_reference,b.payment_reference);
   await webhook({type:'payment_intent.succeeded',data:{object:pi}});
   await webhook({type:'payment_intent.succeeded',data:{object:pi}});
   b=await bookingRow();

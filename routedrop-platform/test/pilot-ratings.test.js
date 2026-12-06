@@ -14,7 +14,7 @@ test('only the paid booking customer can rate once; unconfirmed and refunded rat
   await c.query(ddl[0].replace('CREATE TABLE IF NOT EXISTS','CREATE TEMP TABLE'));
   await c.query("INSERT INTO listings VALUES(1,11),(2,22); INSERT INTO deferred_bookings VALUES(1,1,10,'paid',now(),now()),(2,1,10,'work_completed',null,null),(3,1,10,'paid',now(),null),(4,2,10,'paid',now(),now())");
   let handler;install({post:(...args)=>handler=args.at(-1)},{pool:c,requireDb:()=>{},requireUser:()=>()=>{},safe:f=>f,forbidden:(res,error,code)=>res.status(code).json({error})});
-  async function rate(id,user,stars){let status=200;const res={status(n){status=n;return this},json(data){return {status,data}}};return handler({params:{id:String(id)},user:{id:user},body:{stars}},res);}
+  async function rate(id,user,stars){let status=200,result;const res={status(n){status=n;return this},json(data){result={status,data};return this}};await handler({params:{id:String(id)},user:{id:user},body:{stars}},res);return result;}
   assert.equal((await rate(1,99,5)).status,409);assert.equal((await rate(2,10,5)).status,409);assert.equal((await rate(3,10,5)).status,409);assert.equal((await rate(1,10,0)).status,400);
   assert.equal((await rate(1,10,4)).status,201);assert.equal((await rate(1,10,5)).status,409);
   const rows=await withRatings(c,[{business_id:11},{business_id:22}]);assert.equal(rows[0].rating,4);assert.equal(rows[0].rating_count,1);assert.equal(rows[1].rating,null);assert.equal(rows[1].rating_count,0);
